@@ -101,13 +101,18 @@ class PageViewTimeWriter
      * Read the optional client-provided time-on-page value from `pv_time` (seconds).
      *
      * When the tracker JS counts focused time itself (e.g. a custom in-page counter) it can send
-     * the number directly with each tracker request. We then trust it as the authoritative value
-     * for that hit and skip the server-side `now − server_time` calculation. Multiple hits with
-     * `pv_time` settle via the same `GREATEST()` rule everything else uses, so a later hit can
-     * only grow the recorded time.
+     * the number directly with each follow-up tracker request (heartbeat / event / etc. — hits
+     * that carry the same `pv_id` as the pageview). {@see updateTimeSpent()} then trusts it as
+     * the authoritative value for that hit and skips the server-side `now − server_time`
+     * calculation. Multiple hits with `pv_time` settle via the same `GREATEST()` rule everything
+     * else uses, so a later hit can only grow the recorded time.
      *
-     * Returns null when the param is absent / malformed / out of range so the server-side
-     * calculation kicks in as a fallback.
+     * On a brand-new pageview request the value is ignored — pageview rows are inserted at
+     * `time_spent = 0` and only later same-tab hits update them.
+     *
+     * Returns null when the param is absent (default -1) or negative, so the server-side
+     * calculation kicks in as a fallback. Values above `Tracker.visit_standard_length` are
+     * clamped rather than nulled — a client saying "3600s" gets recorded as `visit_standard_length`.
      */
     private function extractClientTimeOnPage(Request $request, int $cap): ?int
     {

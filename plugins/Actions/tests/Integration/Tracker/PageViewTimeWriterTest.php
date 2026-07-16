@@ -268,6 +268,27 @@ class PageViewTimeWriterTest extends IntegrationTestCase
         $this->assertSame(25, (int) $rows[0]['time_spent']);
     }
 
+    public function testClientPvTimeAboveCapIsClampedToVisitStandardLength()
+    {
+        // A misbehaving or malicious client sending an absurd pv_time must never push
+        // time_spent past the visit_standard_length cap. Same cap the server-side path
+        // enforces via LEAST() in SQL, applied earlier here for defence-in-depth.
+        $cap = (int) (Config::getInstance()->Tracker['visit_standard_length'] ?? 1800);
+
+        $tracker = $this->getTracker($this->baseTime);
+        $tracker->setPageviewId('bigpvt');
+        $tracker->setUrl('https://example.org/client-time');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 30));
+        $tracker->setDebugStringAppend('&ping=1&' . PageViewTimeWriter::PARAM_PV_TIME . '=99999999');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        $rows = $this->fetchPageViewTimeRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame($cap, (int) $rows[0]['time_spent']);
+    }
+
     public function testClientPvTimeMissingFallsBackToServerCalculation()
     {
         // When pv_time isn't sent, the writer continues to use the server-side
