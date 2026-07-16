@@ -12,6 +12,7 @@ namespace Piwik\Plugins\Actions\tests\Integration\Tracker;
 use Piwik\Common;
 use Piwik\Config;
 use Piwik\Db;
+use Piwik\Plugins\Actions\Tracker\PageViewTimeWriter;
 use Piwik\Tests\Framework\Fixture;
 use Piwik\Tests\Framework\TestCase\IntegrationTestCase;
 use Piwik\Tracker\Cache;
