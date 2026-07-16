@@ -222,6 +222,68 @@ class PageViewTimeWriterTest extends IntegrationTestCase
         $this->assertSame(0, (int) $rows[0]['time_spent'], 'Without pv_id we cannot safely attribute; row stays untouched');
     }
 
+    public function testClientPvTimeOverridesServerSideCalculation()
+    {
+        // The tracker JS counts focused time itself and ships the seconds via &pv_time. The
+        // writer should trust that number instead of computing (now − server_time). Useful for
+        // privacy browsers that drop unload pings, and for trackers that want to send a smaller
+        // focused-only number rather than total tab-open time.
+        $tracker = $this->getTracker($this->baseTime);
+        $tracker->setPageviewId('cltime');
+        $tracker->setUrl('https://example.org/client-time');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        // Server clock advances 60s but the client says it was only on the page for 12s
+        // (e.g. focused-only). The writer must trust the client value, not (60 − 0).
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 60));
+        $tracker->setDebugStringAppend('&ping=1&' . PageViewTimeWriter::PARAM_PV_TIME . '=12');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        $rows = $this->fetchPageViewTimeRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame(12, (int) $rows[0]['time_spent']);
+    }
+
+    public function testClientPvTimeNeverShrinksAnEarlierLargerObservation()
+    {
+        $tracker = $this->getTracker($this->baseTime);
+        $tracker->setPageviewId('grow12');
+        $tracker->setUrl('https://example.org/client-time');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        // First ping: server clock at +30s, client claims 25s (focused only).
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 30));
+        $tracker->setDebugStringAppend('&ping=1&' . PageViewTimeWriter::PARAM_PV_TIME . '=25');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        // Second ping arrives later but with a *smaller* client value (e.g. browser tab idle
+        // throttled the counter). GREATEST() must keep the earlier 25s, not regress to 10s.
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 60));
+        $tracker->setDebugStringAppend('&ping=1&' . PageViewTimeWriter::PARAM_PV_TIME . '=10');
+        Fixture::checkResponse($tracker->doTrackPageView('Client time'));
+
+        $rows = $this->fetchPageViewTimeRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame(25, (int) $rows[0]['time_spent']);
+    }
+
+    public function testClientPvTimeMissingFallsBackToServerCalculation()
+    {
+        // When pv_time isn't sent, the writer continues to use the server-side
+        // (now − server_time) calculation. Same as before this feature existed.
+        $tracker = $this->getTracker($this->baseTime);
+        $tracker->setPageviewId('fbk12a');
+        $tracker->setUrl('https://example.org/no-pvtime');
+        Fixture::checkResponse($tracker->doTrackPageView('No pv_time'));
+
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 40));
+        Fixture::checkResponse($tracker->doTrackEvent('Engagement', 'click'));
+
+        $rows = $this->fetchPageViewTimeRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame(40, (int) $rows[0]['time_spent']);
+    }
+
     public function testKillSwitchDisablesAllWrites()
     {
         $config = Config::getInstance();

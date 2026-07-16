@@ -36,6 +36,7 @@ class PageViewTimeWriter
 {
     public const TABLE = 'log_page_view_time';
     public const CONFIG_KEY = 'record_accurate_page_view_time';
+    public const PARAM_PV_TIME = 'pv_time';
 
     /**
      * @return bool True when the tracker should write to log_page_view_time. The kill-switch is
@@ -65,6 +66,7 @@ class PageViewTimeWriter
 
         $serverTimeSql = date('Y-m-d H:i:s', (int) $request->getCurrentTimestamp());
         $cap = $this->getVisitStandardLength();
+        $clientTimeOnPage = $this->extractClientTimeOnPage($request, $cap);
 
         if ($action !== null && (int) $action->getActionType() === Action::TYPE_PAGE_URL) {
             // On a brand-new pageview, also close the previous pageview in this visit. This is
@@ -92,7 +94,37 @@ class PageViewTimeWriter
             return;
         }
 
-        $this->updateTimeSpent($idVisit, $pvId, $serverTimeSql, $cap);
+        $this->updateTimeSpent($idVisit, $pvId, $serverTimeSql, $cap, $clientTimeOnPage);
+    }
+
+    /**
+     * Read the optional client-provided time-on-page value from `pv_time` (seconds).
+     *
+     * When the tracker JS counts focused time itself (e.g. a custom in-page counter) it can send
+     * the number directly with each tracker request. We then trust it as the authoritative value
+     * for that hit and skip the server-side `now − server_time` calculation. Multiple hits with
+     * `pv_time` settle via the same `GREATEST()` rule everything else uses, so a later hit can
+     * only grow the recorded time.
+     *
+     * Returns null when the param is absent / malformed / out of range so the server-side
+     * calculation kicks in as a fallback.
+     */
+    private function extractClientTimeOnPage(Request $request, int $cap): ?int
+    {
+        $raw = $request->getParam(self::PARAM_PV_TIME);
+        // `pv_time` defaults to -1 in the tracker param registry to signal "not provided".
+        // Anything < 0 is treated as missing so the server-side calculation kicks in.
+        if (!is_numeric($raw)) {
+            return null;
+        }
+        $seconds = (int) $raw;
+        if ($seconds < 0) {
+            return null;
+        }
+        if ($seconds > $cap) {
+            $seconds = $cap;
+        }
+        return $seconds;
     }
 
     private function closePreviousPageView(
@@ -184,10 +216,23 @@ class PageViewTimeWriter
         int $idVisit,
         string $pvId,
         string $serverTimeSql,
-        int $cap
+        int $cap,
+        ?int $clientTimeOnPage
     ): void {
         $table = Common::prefixTable(self::TABLE);
         $db = Tracker::getDatabase();
+
+        // When the client supplied its own time-on-page measurement, trust it as the source of
+        // truth for this hit — useful for trackers that measure focused-only time, which the
+        // server cannot infer from request timestamps. We still GREATEST() so out-of-order or
+        // smaller client values can't shrink the value below an earlier observation.
+        if ($clientTimeOnPage !== null) {
+            $sql = "UPDATE `$table`
+                       SET time_spent = LEAST(?, GREATEST(time_spent, ?))
+                     WHERE idvisit = ? AND idpageview = ?";
+            $db->query($sql, [$cap, $clientTimeOnPage, $idVisit, $pvId]);
+            return;
+        }
 
         // Exact-tab match via the UNIQUE (idvisit, idpageview) index. One row, one update.
         // GREATEST() ensures heartbeats arriving out-of-order can only grow time_spent;
