@@ -110,20 +110,20 @@ class PageViewTimeWriter
      * On a brand-new pageview request the value is ignored — pageview rows are inserted at
      * `time_spent = 0` and only later same-tab hits update them.
      *
-     * Returns null when the param is absent (default -1) or negative, so the server-side
-     * calculation kicks in as a fallback. Values above `Tracker.visit_standard_length` are
-     * clamped rather than nulled — a client saying "3600s" gets recorded as `visit_standard_length`.
+     * Returns null when the param is missing OR non-positive. Zero is treated as "no client
+     * override" (not "the user spent 0s here"): a stored `time_spent = 0` is already reserved
+     * by the archiver — see ActionReports::archiveDayActionsTime() — as the "not measured yet"
+     * sentinel that triggers the last-page fallback to `visit_last_action_time − server_time`.
+     * Trusting a client `0` would create a visitor-log vs Actions-report divergence on the last
+     * page of a visit. Values above `Tracker.visit_standard_length` are clamped rather than
+     * nulled — a client saying "3600s" gets recorded as `visit_standard_length`.
      */
     private function extractClientTimeOnPage(Request $request, int $cap): ?int
     {
-        $raw = $request->getParam(self::PARAM_PV_TIME);
-        // `pv_time` defaults to -1 in the tracker param registry to signal "not provided".
-        // Anything < 0 is treated as missing so the server-side calculation kicks in.
-        if (!is_numeric($raw)) {
-            return null;
-        }
-        $seconds = (int) $raw;
-        if ($seconds < 0) {
+        // `pv_time` is registered as an int with default -1 in Request::getParam(), so the
+        // value we get back is guaranteed to be int. See `core/Tracker/Request.php`.
+        $seconds = $request->getParam(self::PARAM_PV_TIME);
+        if ($seconds <= 0) {
             return null;
         }
         if ($seconds > $cap) {

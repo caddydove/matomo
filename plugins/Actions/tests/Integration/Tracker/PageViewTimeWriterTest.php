@@ -289,6 +289,27 @@ class PageViewTimeWriterTest extends IntegrationTestCase
         $this->assertSame($cap, (int) $rows[0]['time_spent']);
     }
 
+    public function testClientPvTimeZeroFallsBackToServerCalculation()
+    {
+        // pv_time=0 is treated as "no client override", not "the user spent 0s here": a stored
+        // time_spent of 0 is already reserved as the archiver's "not measured yet" sentinel
+        // (see ActionReports::archiveDayActionsTime()). Trusting a client 0 would make the
+        // visitor log and Actions report disagree on the last page of a visit. So we fall
+        // back to the server-side (now − server_time) calculation.
+        $tracker = $this->getTracker($this->baseTime);
+        $tracker->setPageviewId('zero01');
+        $tracker->setUrl('https://example.org/pv-zero');
+        Fixture::checkResponse($tracker->doTrackPageView('Zero'));
+
+        $tracker->setForceVisitDateTime($this->offset($this->baseTime, 20));
+        $tracker->setDebugStringAppend('&ping=1&' . PageViewTimeWriter::PARAM_PV_TIME . '=0');
+        Fixture::checkResponse($tracker->doTrackPageView('Zero'));
+
+        $rows = $this->fetchPageViewTimeRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame(20, (int) $rows[0]['time_spent']);
+    }
+
     public function testClientPvTimeMissingFallsBackToServerCalculation()
     {
         // When pv_time isn't sent, the writer continues to use the server-side
