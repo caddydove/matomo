@@ -67,23 +67,8 @@ describe("OneClickLastForcedUpdate", function () {
         // Wait for the update button to render before clicking: under the modern headless Chrome it
         // is not always present immediately after the previous (failed-update) step.
         await page.waitForSelector('#updateUsingHttp', { visible: true });
-
-        // TEMP DEBUG: capture the update POST request headers + form to diagnose the nonce failure.
-        page.webpage.on('request', (req) => {
-            if (req.url().indexOf('oneClickUpdate') !== -1 || req.method() === 'POST') {
-                console.log('ONECLICK-REQ ' + req.method() + ' ' + req.url() + ' HEADERS=' + JSON.stringify(req.headers()));
-                if (req.postData && req.postData()) console.log('ONECLICK-POST ' + req.postData());
-            }
-        });
-        console.log('ONECLICK-FORM ' + JSON.stringify(await page.evaluate(() => {
-            const btn = document.querySelector('#updateUsingHttp');
-            const f = btn && btn.closest('form');
-            return f ? { action: f.action, method: f.method, html: f.innerHTML.slice(0, 600) } : 'no-form';
-        })));
-
         await page.click('#updateUsingHttp');
         await page.waitForNetworkIdle();
-        console.log('ONECLICK-PAGE ' + (await page.evaluate(() => (document.body ? document.body.innerText.slice(0, 900) : 'no-body'))));
         await page.waitForSelector('.content');
 
         // redact specific version changes
